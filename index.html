@@ -2914,7 +2914,7 @@ const G = {
     g.fillStyle = hx; g.fillRect(0, 0, 32, 32);
     if (tier === 'rainbow' || tier === 'prismatic') for (let i = 0; i < 8; i++) { g.fillStyle = U.hex(U.hsl(i / 8, tier === 'rainbow' ? 0.9 : 0.6, tier === 'rainbow' ? 0.6 : 0.85)); g.fillRect(i * 4, 0, 4, 32); }
     g.fillStyle = dk; g.beginPath(); g.arc(16, 16, 12, 0, Math.PI * 2); g.lineWidth = 3; g.strokeStyle = dk; g.stroke();
-    g.fillStyle = tier === 'blackhole' ? '#cfcfcf' : dk; g.fillRect(14, 8, 4, 16); g.fillRect(10, 9, 12, 3); g.fillRect(10, 14.5, 12, 3); g.fillRect(10, 20, 12, 3); g.fillRect(10, 11, 3, 4); g.fillRect(19, 17, 3, 4);
+    g.fillStyle = tier === 'blackhole' ? '#cfcfcf' : dk; g.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? 3.6 : 8.2; g.lineTo(16 + Math.cos(a) * r, 16.5 + Math.sin(a) * r); } g.closePath(); g.fill(); // a simple star
     g.fillStyle = lt; g.fillRect(7, 6, 3, 3);
     const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.magFilter = THREE.NearestFilter;
     const side = new THREE.MeshLambertMaterial({ color: U.shade(col, 0.8), emissive: U.shade(col, 0.25) });
@@ -3366,14 +3366,17 @@ const G = {
 
   // ---------- tutorial ----------
   tutSteps: [
-    { text: 'Walk to the <b>Roll Fruits</b> machine and press <kbd>E</kbd> to pull the lever!', at: () => World.machinePos },
-    { text: 'Your first fruit is <b>FREE</b>! Walk up to the Garlic and press <kbd>E</kbd> to take it.', at: () => World.pedestals[0].grp.position },
-    { text: 'Your Garlic walks to your plot and drops little fruits. <b>Click</b> 3 fruits on the ground to drop them in the hole!', at: () => new THREE.Vector3(World.hole.x, 0, World.hole.z), prog: g => [g.state.tutN, 3] },
-    { text: 'Coins spill out of the hole! <b>Walk into the coins</b> to pick them up until you have <b>150 coins</b>.', at: () => new THREE.Vector3(World.hole.x, 0, World.hole.z), prog: g => [Math.floor(g.state.coins), 150], check: g => g.state.coins >= 150 },
-    { text: 'Time to upgrade! Step on the glowing yellow <b>Upgrade pad</b> (or click the Upgrade button).', at: () => World.padPos, glow: '#leftMenu [data-open="upgrade"]' },
-    { text: 'Click the blue <b>2 Fruit Slots</b> hexagon to buy it. Now 2 fruits can live on your plot!', at: null, check: g => g.has('slots2') },
-    { text: 'Roll the machine again and <b>buy a new fruit</b> to fill your new slot!', at: () => World.machinePos, prog: g => [g.state.inv.length, 2], check: g => g.state.inv.length >= 2 },
+    { text: 'Follow the arrows to the <b>Roll Fruits</b> machine and press <kbd>E</kbd>!', at: () => World.machinePos },
+    { text: 'Your first fruit is <b>FREE</b>! Walk up to the Garlic and press <kbd>E</kbd> to grab it.', at: () => World.pedestals[0].grp.position },
+    { text: 'It drops fruits on your plot. <b>Click 3 fruits</b> to drop them in the hole! (Don\'t jump in yourself!)', at: () => G.tutNearDrop(), prog: g => [g.state.tutN, 3] },
+    { text: '<b>Walk into the coins</b> on the ground to grab them! Get <b>60 coins</b>.', at: () => G.tutNearCoin(), prog: g => [Math.floor(g.state.coins), 60], check: g => g.state.coins >= 60 },
+    { text: 'Open <b>Upgrade</b> (yellow pad or the button on the left).', at: () => World.padPos, glow: '#leftMenu [data-open="upgrade"]' },
+    { text: 'Buy <b>2 Fruit Slots</b> (the glowing hexagon)!', at: null, check: g => g.has('slots2') },
+    { text: 'Roll again and grab a <b>second fruit</b>!', at: () => World.machinePos, prog: g => [g.state.inv.length, 2], check: g => g.state.inv.length >= 2 },
   ],
+  // tutorial arrows point at fruits / coins, never into the hole
+  tutNearDrop() { const p = this.player.pos; let best = null, bd = 1e9; for (const d of this.drops) { if (d.state !== 'ground') continue; const k = d.mesh.position.distanceTo(p); if (k < bd) { bd = k; best = d.mesh.position; } } return best ? best.clone().setY(0) : new THREE.Vector3(World.hole.x + World.hole.half + 5, 0, World.hole.z); },
+  tutNearCoin() { const p = this.player.pos, h = World.hole; let best = null, bd = 1e9; for (const c of this.coinPool || []) { if (c.st !== 2) continue; const k = c.m.position.distanceTo(p); if (k < bd) { bd = k; best = c.m.position; } } return best ? best.clone().setY(0) : new THREE.Vector3(h.x, 0, h.z + h.half + 4); },
   tutNext() {
     this.state.tut++;
     if (this.state.tut >= this.tutSteps.length) {
@@ -4956,7 +4959,9 @@ UI.panels.merge = function (wrap) {
     const box = title.querySelector('.fruits');
     ['strawberry', 'orange', 'blueberry', 'pineapple', 'grape'].forEach(id => { const i = document.createElement('img'); i.className = 'px'; i.src = FruitIcons.get(id); i.style.animationDelay = (Math.random()).toFixed(2) + 's'; box.appendChild(i); });
     title.style.display = 'flex';
-    title.querySelector('#playBtn').onclick = () => { SFX.init(); SFX.buy(); title.classList.add('hide'); setTimeout(() => title.remove(), 600); };
+    const go = () => { SFX.init(); SFX.buy(); title.classList.add('hide'); setTimeout(() => title.remove(), 600); };
+    title.querySelector('#playBtn').onclick = go;
+    if (G.state.tut < 99 && !G.state.rollCount) go(); // new players jump straight in
   }
   // let the studio intro animate smoothly before the heavy world build starts
   setTimeout(start, window.ClockIntro ? 2300 : 60);
