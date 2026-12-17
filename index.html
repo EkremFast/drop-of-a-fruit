@@ -2666,7 +2666,7 @@ const G = {
     if (s && s.tut === undefined) this.state.tut = s.inv && s.inv.length ? 99 : 0;
     this.uidN = Math.max(1, ...this.state.inv.map(i => i.uid + 1), this.state.uid || 1);
   },
-  save() { try { this.state.uid = this.uidN; this.state.floorCoins = this.floorCoinValue(); localStorage.setItem(SAVE_KEY, JSON.stringify(this.state)); } catch (e) { } },
+  save() { try { this.state.uid = this.uidN; this.state.savedAt = Date.now(); this.state.floorCoins = this.floorCoinValue(); localStorage.setItem(SAVE_KEY, JSON.stringify(this.state)); } catch (e) { } },
   resetSave() { try { localStorage.removeItem(SAVE_KEY); } catch (e) { } location.reload(); },
 
   // ---------- stats ----------
@@ -3184,6 +3184,7 @@ const G = {
       const stops = [];
       for (let i = 0; i < n; i++) {
         let f = this.pickFruit(luck), mut = this.pickMutation();
+        if (i === 0 && this.state.tut >= 99 && (this.state.pity || 0) >= PITY_N - 1 && f.rarity < 3) { f = this.pickPity(); this.pityHit = true; }
         const free = this.state.tut <= 1 && i === 0;
         if (free) { f = FRUIT.garlic; mut = 'normal'; this.state.firstRoll = false; }
         const p = World.pedestals[i];
@@ -3199,7 +3200,9 @@ const G = {
       }
       SFX.reveal(best);
       if (!this.sprite && this.state.tut > 6 && this.pets.length && Math.random() < SPRITE_CHANCE) { this.state.spriteDone = true; this.spawnSprite(World.pedestals[Math.floor(Math.random() * n)]); }
-      if (best >= 2) { const f = World.pedestals.slice(0, n).map(p => FRUIT[p.fruit.id]).sort((a, b) => b.rarity - a.rarity)[0]; UI.announce(f); }
+      if (this.state.tut >= 99) { if (best >= 3) this.state.pity = 0; else this.state.pity = (this.state.pity || 0) + 1; }
+      if (this.pityHit) { this.pityHit = false; UI.centerMsg('LUCKY ROLL! Guaranteed Epic or better!'); }
+      if (best >= 3) { const f = World.pedestals.slice(0, n).map(p => FRUIT[p.fruit.id]).sort((a, b) => b.rarity - a.rarity)[0]; UI.announce(f); }
       if (gold) UI.toast('Gold Machine: 2x luck roll!', 'gold');
       if (stops.length && this.state.autoRoll) { this.state.autoRoll = false; UI.toast(`Auto Roll stopped: ${RARITIES[stops[0].rarity].name} appeared!`, 'gold'); UI.refreshAutoBoard(); }
     }
@@ -3453,7 +3456,7 @@ const G = {
   nearestPrompt() {
     const pp = this.player.pos; let best = null, bd = 1e9;
     const consider = (pos, r, label, action, key = 'E') => { const d = Math.hypot(pos.x - pp.x, pos.z - pp.z); if (d < r && d < bd) { bd = d; best = { pos, label, action, key }; } };
-    consider(World.machinePos, 7, this.rolling ? 'Rolling...' : 'Pull', () => this.startRoll());
+    consider(World.machinePos, 7, this.rolling ? 'Rolling...' : (this.state.tut >= 99 ? `Pull <small>(Lucky roll in ${Math.max(1, PITY_N - (this.state.pity || 0))})</small>` : 'Pull'), () => this.startRoll());
     World.pedestals.forEach((p, i) => { if (i < this.stats.rollSlots && p.fruit) consider(p.grp.position.clone().add(new THREE.Vector3(0, 0, 3.5)), 5, (p.fruit.free ? 'Take FREE Garlic' : `Buy <img class="px ic" src="${Icons.get('coin')}"> ${U.short(fruitPrice(p.fruit.id, p.fruit.mut))}`), () => this.buyPedestal(p)); });
     consider(World.autoBoardPos, 7, 'Auto Roll', () => UI.open('autoroll'));
     consider(World.mutPos, 7, 'Mutate', () => UI.open('mutate'));
@@ -4235,7 +4238,7 @@ const UI = {
       const g = this.g, st = g.state, cps = Math.max(1, g.coinsPerSec());
       const fl = (st.freeAt - Date.now()) / 1000;
       const items = [
-        { id: 'mbox', icon: 'mystery', name: 'Mystery Box', desc: `A Rare or Epic fruit! Small chance of Legendary or Mythic. Cheaper at the Traveling Merchant! (you have ${g.boxCount()})`, price: coinImg(16) + U.short(g.boxPrice(true)), ok: st.coins >= g.boxPrice(true), act: () => { if (g.spend(g.boxPrice(true))) { SFX.buy(); g.giveBox(1, 'from the Shop'); } } },
+        { id: 'mbox', icon: 'mystery', name: 'Mystery Box', desc: `Rare to Legendary fruit, with a chance of Mythic or Celestial! Often Golden. Cheaper at the Traveling Merchant! (you have ${g.boxCount()})`, price: coinImg(16) + U.short(g.boxPrice(true)), ok: st.coins >= g.boxPrice(true), act: () => { if (g.spend(g.boxPrice(true))) { SFX.buy(); g.giveBox(1, 'from the Shop'); } } },
         { id: 'luck', icon: 'clover', name: '2x Luck (10 min)', desc: 'Double roll luck!', price: coinImg(16) + U.short(Math.max(2000, cps * 200)), ok: st.coins >= Math.max(2000, cps * 200), act: () => { if (g.spend(Math.max(2000, cps * 200))) { st.boosts.luck = Math.max(Date.now(), st.boosts.luck || 0) + 600000; SFX.buy(); } } },
         { id: 'coin', icon: 'x2', name: 'x2 Coins (10 min)', desc: 'Double coins from the hole', price: coinImg(16) + U.short(Math.max(20000, cps * 400)), ok: st.coins >= Math.max(20000, cps * 400), act: () => { if (g.spend(Math.max(20000, cps * 400))) { st.boosts.coin = Math.max(Date.now(), st.boosts.coin || 0) + 600000; SFX.buy(); } } },
       ];
@@ -4481,7 +4484,7 @@ Object.assign(G, {
 UI.panels.merchant = function (wrap) {
   const g = this.g, m = g.state.merch;
   const cards = m.offers.map((o, i) => {
-    if (o.pack) return `<div class="mcard ${o.sold ? 'sold' : ''}" data-i="${i}"><img class="px mi" src="${Icons.get('mystery')}"><div class="mn">Mystery Box</div><div class="mr" style="color:#ff9af0">Rare-Epic fruit!</div><button class="btn purple">${o.sold ? 'Sold!' : `<img class="px ic" src="${Icons.get('coin')}"> ${U.short(o.price)}`}</button></div>`;
+    if (o.pack) return `<div class="mcard ${o.sold ? 'sold' : ''}" data-i="${i}"><img class="px mi" src="${Icons.get('mystery')}"><div class="mn">Mystery Box</div><div class="mr" style="color:#ff9af0">Rare to Legendary!</div><button class="btn purple">${o.sold ? 'Sold!' : `<img class="px ic" src="${Icons.get('coin')}"> ${U.short(o.price)}`}</button></div>`;
     const f = FRUIT[o.id], r = RARITIES[f.rarity];
     return `<div class="mcard ${o.sold ? 'sold' : ''}" data-i="${i}"><img class="px mi" src="${FruitIcons.get(o.id, o.mut)}"><div class="mn">${mutName(o.mut)}${f.name}</div><div class="mr" style="color:${r.color}">${r.name} · 1/${U.short(f.odds)}</div><button class="btn green">${o.sold ? 'Sold!' : `<img class="px ic" src="${Icons.get('coin')}"> ${U.short(o.price)}`}</button></div>`;
   }).join('');
@@ -4626,11 +4629,12 @@ Object.assign(G, {
     const f0 = this.player.forward(), pos = this.player.pos.clone().addScaledVector(f0, 4.5); pos.y = 0;
     const box = makeMysteryBox(); box.position.copy(pos).setY(1.2); this.scene.add(box);
     // roll: never common, extra lucky
-    // Rare-Epic box: 60% Rare, 33% Epic, 6% Legendary, 1% Mythic jackpot
-    const q = Math.random(), want = q < 0.01 ? 5 : q < 0.07 ? 4 : q < 0.4 ? 3 : 2;
+    // better box
+    const q = Math.random(); let want = q < 0.01 ? 6 : q < 0.07 ? 5 : q < 0.25 ? 4 : q < 0.65 ? 3 : 2; // 35% Rare, 40% Epic, 18% Legendary, 6% Mythic, 1% Celestial
+    if (want < 6 && Math.random() < this.boxPower()) want++; // stronger players get better boxes
     const pool = FRUITS.filter(x => x.rarity === want), tot = pool.reduce((a, x) => a + 1 / Math.sqrt(x.odds), 0);
     let rr = Math.random() * tot, f = pool[0]; for (const x of pool) { rr -= 1 / Math.sqrt(x.odds); if (rr <= 0) { f = x; break; } }
-    let mut = this.pickMutation(); if (mut === 'normal' || mut === 'rotten') mut = Math.random() < 0.3 ? 'golden' : 'normal';
+    let mut = this.pickMutation(); if (mut === 'normal' || mut === 'rotten') { const m = Math.random(); mut = m < 0.03 ? 'rainbow' : m < 0.13 ? 'diamond' : m < 0.5 ? 'golden' : 'normal'; }
     const qs = []; for (let i = 0; i < 6; i++) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: qTexture(), transparent: true, depthWrite: false })); s.scale.setScalar(1.3); this.scene.add(s); qs.push(s); }
     this.mbox = { t: 0, box, qs, pos, id: f.id, mut, sil: null, real: null, done: false };
     SFX.click();
@@ -4941,6 +4945,43 @@ UI.panels.merge = function (wrap) {
   d.querySelectorAll('.mgcard .btn').forEach(b => b.onclick = () => { g.mergeOne(groups[+b.dataset.i]); this.closeAll(); });
   const all = $('#mgAll', d); if (all) all.onclick = () => { g.mergeAll(); this.closeAll(); };
 };
+
+// ===== Less grind, more fun =====
+// 1) Lucky roll (pity): every PITY_N rolls without an Epic+, the next roll is guaranteed Epic or better
+// 2) Shiny drops: rare sparkly drops worth 10x
+// 3) Welcome-back coins for time away
+// 4) Mystery boxes get better the stronger you are
+const PITY_N = 30;
+Object.assign(G, {
+  pickPity() {
+    const pool = FRUITS.filter(f => f.rarity >= 3 && f.rarity <= 5), tot = pool.reduce((a, f) => a + 1 / Math.sqrt(f.odds), 0);
+    let r = Math.random() * tot; for (const f of pool) { r -= 1 / Math.sqrt(f.odds); if (r <= 0) return f; } return pool[0];
+  },
+  boxPower() { const st = this.state; return Math.min(0.6, (st.rebirths || 0) * 0.06 + Math.max(0, Math.log10(this.stats.luck || 1)) * 0.12); },
+  welcomeBack() {
+    const st = this.state; if (!st.savedAt || st.tut < 99) return;
+    const away = Math.min(8 * 3600, (Date.now() - st.savedAt) / 1000); if (away < 120) return;
+    const coins = Math.round(this.coinsPerSec() * away * 0.25); if (coins < 1) return;
+    setTimeout(() => { this.addCoins(coins); SFX.quest(); UI.centerMsg('Welcome back!'); UI.toast(`Your fruits kept working while you were away (${U.time(away)}): <b>+${U.money(coins)} coins</b>!`, 'gold'); }, 2500);
+  },
+});
+(() => {
+  const sd = G.spawnDrop; G.spawnDrop = function (p, big) {
+    sd.apply(this, arguments);
+    const d = this.drops[this.drops.length - 1];
+    if (d && this.state.tut >= 99 && Math.random() < 0.025) { // SHINY!
+      d.value *= 10; d.shiny = true;
+      const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.35), new THREE.MeshBasicMaterial({ color: 0xfff27a })); star.position.y = 2.2; d.mesh.add(star); d.star = star;
+      d.mesh.scale.multiplyScalar(1.25);
+    }
+  };
+  const ud = G.updateDrops; G.updateDrops = function (dt) {
+    ud.call(this, dt);
+    for (const d of this.drops) if (d.shiny && d.star) { d.star.rotation.y += dt * 4; d.star.position.y = 2.2 + Math.sin(this.time * 4) * 0.2; if (Math.random() < dt * 3) this.spark(d.mesh.position.clone().add(new THREE.Vector3(0, 1.2, 0)), 0xfff27a, 2, 3); }
+  };
+  const sc = G.scoreDrop; G.scoreDrop = function (d) { const r = sc.apply(this, arguments); if (d && d.shiny) { UI.popup(new THREE.Vector3(World.hole.x, 4, World.hole.z), 'SHINY! x10', '#fff27a'); SFX.reveal(3); } return r; };
+  const ei = G.extrasInit; G.extrasInit = function () { const r = ei.apply(this, arguments); this.welcomeBack(); return r; };
+})();
 
 // ===== Boot: studio intro -> title -> game =====
 (function boot() {
